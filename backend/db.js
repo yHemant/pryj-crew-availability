@@ -102,6 +102,39 @@ const initDB = async () => {
     CREATE INDEX IF NOT EXISTS idx_crew_status ON crew_details (status);
     CREATE INDEX IF NOT EXISTS idx_crew_avail_time ON crew_details (avail_time);
     CREATE INDEX IF NOT EXISTS idx_crew_hq ON crew_details (hq);
+
+    CREATE TABLE IF NOT EXISTS booking_on_ta (
+      id               SERIAL PRIMARY KEY,
+      sno              VARCHAR(50),
+      ta_no            VARCHAR(255),
+      control_ta_no    VARCHAR(255),
+      load_id          VARCHAR(255),
+      creation_time    TEXT,
+      ordering_time    TIMESTAMP,
+      diff_hrs         VARCHAR(50),
+      from_sttn        VARCHAR(100),
+      to_sttn          VARCHAR(100),
+      service_type     VARCHAR(50),
+      duty_type        VARCHAR(50),
+      train_no         VARCHAR(100),
+      train_start_date VARCHAR(100),
+      loco_no          VARCHAR(100),
+      route_no         VARCHAR(100),
+      crew_id          VARCHAR(100),
+      crew_name        VARCHAR(255),
+      desig            VARCHAR(50),
+      sign_on_time     TEXT,
+      coa_loco         VARCHAR(100),
+      coa_dep_user     VARCHAR(100),
+      coa_dep_time     TEXT,
+      coa_arr_user     VARCHAR(100),
+      coa_arr_time     TEXT,
+      mobile_no        VARCHAR(50)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ta_to_sttn ON booking_on_ta (to_sttn);
+    CREATE INDEX IF NOT EXISTS idx_ta_ordering_time ON booking_on_ta (ordering_time);
+    CREATE INDEX IF NOT EXISTS idx_ta_ta_no ON booking_on_ta (ta_no);
   `;
 
   try {

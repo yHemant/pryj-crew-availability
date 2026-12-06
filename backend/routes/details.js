@@ -225,5 +225,89 @@ router.get('/details', async (req, res) => {
   }
 });
 
+/**
+ * GET /api/crew/ta-details?station=XXX&bucket=1|2|...|10|TOTAL&now=...
+ *
+ * Returns the distinct trains (from booking_on_ta) that make up a specific
+ * "Trains Ordered before hrs(Booking On TA)" summary cell.
+ */
+router.get('/ta-details', async (req, res) => {
+  try {
+    const { station, bucket } = req.query;
+
+    if (!station || !bucket) {
+      return res.status(400).json({ error: 'Missing required query params: station, bucket' });
+    }
+
+    let nowIst = req.query.now;
+    if (!nowIst) {
+      const nowRes = await pool.query(`SELECT to_char(NOW() AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD HH24:MI:SS') AS now_ist`);
+      nowIst = nowRes.rows[0].now_ist;
+    }
+
+    const conditions = ['ordering_time IS NOT NULL'];
+    const params = [];
+    let paramIdx = 1;
+
+    const upperStation = station.trim().toUpperCase();
+    if (upperStation !== 'ALL' && upperStation !== 'TOTAL') {
+      conditions.push(`UPPER(TRIM(to_sttn)) = UPPER(TRIM($${paramIdx++}))`);
+      params.push(station.trim());
+    } else {
+      conditions.push(`to_sttn IS NOT NULL AND TRIM(to_sttn) != ''`);
+    }
+
+    const nowParam = `$${paramIdx++}`;
+    params.push(nowIst);
+
+    const normalizedBucket = bucket.trim().toUpperCase();
+    if (normalizedBucket === 'TOTAL') {
+      conditions.push(`ordering_time > ${nowParam}::timestamp - INTERVAL '10 hours' AND ordering_time <= ${nowParam}::timestamp`);
+    } else {
+      const hr = parseInt(normalizedBucket, 10);
+      if (isNaN(hr) || hr < 1 || hr > 10) {
+        return res.status(400).json({ error: `Invalid TA hour bucket: ${bucket}` });
+      }
+      if (hr === 1) {
+        conditions.push(`ordering_time > ${nowParam}::timestamp - INTERVAL '1 hour' AND ordering_time <= ${nowParam}::timestamp`);
+      } else {
+        conditions.push(`ordering_time > ${nowParam}::timestamp - INTERVAL '${hr} hours' AND ordering_time <= ${nowParam}::timestamp - INTERVAL '${hr - 1} hours'`);
+      }
+    }
+
+    const whereClause = conditions.join(' AND ');
+
+    const query = `
+      SELECT * FROM (
+        SELECT DISTINCT ON (COALESCE(NULLIF(TRIM(ta_no), ''), id::text))
+          id, sno, ta_no, control_ta_no, load_id, creation_time,
+          to_char(ordering_time, 'YYYY-MM-DD HH24:MI:SS') AS ordering_time,
+          diff_hrs, from_sttn, to_sttn, service_type, duty_type,
+          train_no, train_start_date, loco_no, route_no, crew_id,
+          crew_name, desig, sign_on_time, coa_loco, coa_dep_user,
+          coa_dep_time, coa_arr_user, coa_arr_time, mobile_no
+        FROM booking_on_ta
+        WHERE ${whereClause}
+        ORDER BY COALESCE(NULLIF(TRIM(ta_no), ''), id::text), id ASC
+      ) sub
+      ORDER BY ordering_time DESC, sno ASC
+    `;
+
+    const { rows } = await pool.query(query, params);
+
+    return res.json({
+      currentTime: nowIst,
+      station: upperStation,
+      type: 'TA',
+      bucket: normalizedBucket,
+      count: rows.length,
+      data: rows,
+    });
+  } catch (error) {
+    console.error('TA Details error:', error);
+    return res.status(500).json({ error: 'Failed to fetch TA details: ' + error.message });
+  }
+});
+
 module.exports = router;
 

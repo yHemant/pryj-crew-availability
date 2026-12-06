@@ -38,11 +38,19 @@ export const uploadFile = (formData) =>
     headers: { 'Content-Type': 'multipart/form-data' },
   });
 
+export const uploadTAFile = (formData) =>
+  api.post('/upload-ta', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+
 export const getSummary = (date) =>
   api.get('/summary', { params: date ? { date } : {} });
 
 export const getCrewDetails = (station, type, bucket, date) =>
   api.get('/crew/details', { params: { station, type, bucket, ...(date ? { date } : {}) } });
+
+export const getTADetails = (station, bucket, now) =>
+  api.get('/crew/ta-details', { params: { station, bucket, ...(now ? { now } : {}) } });
 
 export default api;
 

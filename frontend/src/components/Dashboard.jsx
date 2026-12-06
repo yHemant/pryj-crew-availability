@@ -5,6 +5,11 @@ import Upload from './Upload';
 
 const BUCKETS = ['0-4', '4-8', '8-16', '16-24', 'total'];
 const BUCKET_LABELS = { '0-4': '0-4', '4-8': '4-8', '8-16': '8-16', '16-24': '16-24', total: 'TOTAL' };
+const TA_BUCKETS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'total'];
+const TA_BUCKET_LABELS = {
+  '1': '1h', '2': '2h', '3': '3h', '4': '4h', '5': '5h',
+  '6': '6h', '7': '7h', '8': '8h', '9': '9h', '10': '10h', total: 'TOTAL',
+};
 
 function formatDateDisplay(dStr) {
   if (!dStr) return '';
@@ -24,13 +29,14 @@ export default function Dashboard({ onLogout }) {
   const [summaryData, setSummaryData] = useState([]);
   const [grandTotal, setGrandTotal] = useState(null);
   const [activeDate, setActiveDate] = useState('');
+  const [currentTime, setCurrentTime] = useState('');
   const [availableDates, setAvailableDates] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const navigate = useNavigate();
 
-  const fetchSummary = useCallback(async (selectedDate) => {
-    setLoading(true);
+  const fetchSummary = useCallback(async (selectedDate, silent = false) => {
+    if (!silent) setLoading(true);
     setError('');
     try {
       const res = await getSummary(selectedDate);
@@ -38,6 +44,9 @@ export default function Dashboard({ onLogout }) {
       setGrandTotal(res.data.grandTotal || null);
       if (res.data.date) {
         setActiveDate(res.data.date);
+      }
+      if (res.data.currentTime) {
+        setCurrentTime(res.data.currentTime);
       }
       if (res.data.availableDates) {
         setAvailableDates(res.data.availableDates);
@@ -47,7 +56,7 @@ export default function Dashboard({ onLogout }) {
         setError('Failed to load summary data.');
       }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
@@ -55,9 +64,19 @@ export default function Dashboard({ onLogout }) {
     fetchSummary();
   }, [fetchSummary]);
 
+  // Auto-refresh every 60 seconds so "Trains Ordered before hrs(Booking On TA)" stays dynamic with current time
+  useEffect(() => {
+    const timer = setInterval(() => {
+      fetchSummary(activeDate || undefined, true);
+    }, 60000);
+    return () => clearInterval(timer);
+  }, [fetchSummary, activeDate]);
+
   const handleCellClick = (station, type, bucket) => {
     const params = new URLSearchParams({ station, type, bucket });
-    if (activeDate) {
+    if (type === 'TA') {
+      if (currentTime) params.set('now', currentTime);
+    } else if (activeDate) {
       params.set('date', activeDate);
     }
     navigate(`/details?${params.toString()}`);
@@ -127,6 +146,11 @@ export default function Dashboard({ onLogout }) {
                 {activeDate && (
                   <span className="bg-blue-100 text-blue-800 text-xs font-semibold px-2.5 py-0.5 rounded-full border border-blue-200">
                     {formatDateDisplay(activeDate)}
+                  </span>
+                )}
+                {currentTime && (
+                  <span className="bg-indigo-100 text-indigo-800 text-xs font-semibold px-2.5 py-0.5 rounded-full border border-indigo-200">
+                    As of {currentTime.slice(11, 16)} IST
                   </span>
                 )}
               </div>
@@ -204,26 +228,39 @@ export default function Dashboard({ onLogout }) {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="bg-gray-50">
-                    <th rowSpan={2} className="px-4 py-3 text-left font-semibold text-gray-700 border-b-2 border-gray-200 sticky left-0 bg-gray-50 z-10 min-w-[120px]">
+                    <th rowSpan={2} className="px-4 py-3 text-left font-semibold text-gray-700 border-b-2 border-gray-200 sticky left-0 bg-gray-50 z-10 min-w-[110px]">
                       Station
                     </th>
-                    <th colSpan={5} className="px-2 py-2 text-center font-semibold text-emerald-700 border-b border-gray-200 bg-emerald-50">
+                    <th colSpan={11} className="px-2 py-2 text-center font-semibold text-indigo-700 border-b border-l border-gray-200 bg-indigo-50">
+                      Trains Ordered before hrs(Booking On TA)
+                    </th>
+                    <th colSpan={5} className="px-2 py-2 text-center font-semibold text-emerald-700 border-b border-l border-gray-200 bg-emerald-50">
                       HQ (Headquarters)
                     </th>
-                    <th colSpan={5} className="px-2 py-2 text-center font-semibold text-orange-700 border-b border-gray-200 bg-orange-50">
+                    <th colSpan={5} className="px-2 py-2 text-center font-semibold text-orange-700 border-b border-l border-gray-200 bg-orange-50">
                       OS (Outstation)
                     </th>
                   </tr>
                   <tr className="bg-gray-50">
+                    {/* Booking On TA hourly buckets */}
+                    {TA_BUCKETS.map((b, i) => (
+                      <th
+                        key={`ta-${b}`}
+                        title={b === 'total' ? 'Total trains ordered within last 10 hours' : `Trains ordered within ${b} hour(s) ago`}
+                        className={`px-2.5 py-2 text-center font-medium text-gray-600 border-b-2 border-gray-200 bg-indigo-50 whitespace-nowrap ${i === 0 ? 'border-l border-gray-200' : ''}`}
+                      >
+                        {TA_BUCKET_LABELS[b]}
+                      </th>
+                    ))}
                     {/* HQ buckets */}
-                    {BUCKETS.map((b) => (
-                      <th key={`hq-${b}`} className="px-3 py-2 text-center font-medium text-gray-600 border-b-2 border-gray-200 bg-emerald-50 whitespace-nowrap">
+                    {BUCKETS.map((b, i) => (
+                      <th key={`hq-${b}`} className={`px-3 py-2 text-center font-medium text-gray-600 border-b-2 border-gray-200 bg-emerald-50 whitespace-nowrap ${i === 0 ? 'border-l border-gray-200' : ''}`}>
                         {BUCKET_LABELS[b]}
                       </th>
                     ))}
                     {/* OS buckets */}
-                    {BUCKETS.map((b) => (
-                      <th key={`os-${b}`} className="px-3 py-2 text-center font-medium text-gray-600 border-b-2 border-gray-200 bg-orange-50 whitespace-nowrap">
+                    {BUCKETS.map((b, i) => (
+                      <th key={`os-${b}`} className={`px-3 py-2 text-center font-medium text-gray-600 border-b-2 border-gray-200 bg-orange-50 whitespace-nowrap ${i === 0 ? 'border-l border-gray-200' : ''}`}>
                         {BUCKET_LABELS[b]}
                       </th>
                     ))}
@@ -235,15 +272,21 @@ export default function Dashboard({ onLogout }) {
                       <td className="px-4 py-3 font-semibold text-gray-800 border-b border-gray-100 sticky left-0 bg-inherit z-10">
                         {row.station}
                       </td>
+                      {/* Booking On TA cells */}
+                      {TA_BUCKETS.map((b, i) => (
+                        <td key={`ta-${b}`} className={`px-2.5 py-3 text-center border-b border-gray-100 ${i === 0 ? 'border-l border-gray-100' : ''} ${b === 'total' ? 'bg-indigo-50/50 font-bold' : ''}`}>
+                          {renderCell(row.station, 'TA', b === 'total' ? 'TOTAL' : b, row.TA?.[b] ?? 0)}
+                        </td>
+                      ))}
                       {/* HQ cells */}
-                      {BUCKETS.map((b) => (
-                        <td key={`hq-${b}`} className={`px-3 py-3 text-center border-b border-gray-100 ${b === 'total' ? 'bg-emerald-50/50 font-bold' : ''}`}>
+                      {BUCKETS.map((b, i) => (
+                        <td key={`hq-${b}`} className={`px-3 py-3 text-center border-b border-gray-100 ${i === 0 ? 'border-l border-gray-100' : ''} ${b === 'total' ? 'bg-emerald-50/50 font-bold' : ''}`}>
                           {renderCell(row.station, 'HQ', b === 'total' ? 'TOTAL' : b, row.HQ[b])}
                         </td>
                       ))}
                       {/* OS cells */}
-                      {BUCKETS.map((b) => (
-                        <td key={`os-${b}`} className={`px-3 py-3 text-center border-b border-gray-100 ${b === 'total' ? 'bg-orange-50/50 font-bold' : ''}`}>
+                      {BUCKETS.map((b, i) => (
+                        <td key={`os-${b}`} className={`px-3 py-3 text-center border-b border-gray-100 ${i === 0 ? 'border-l border-gray-100' : ''} ${b === 'total' ? 'bg-orange-50/50 font-bold' : ''}`}>
                           {renderCell(row.station, 'OS', b === 'total' ? 'TOTAL' : b, row.OS[b])}
                         </td>
                       ))}
@@ -256,13 +299,18 @@ export default function Dashboard({ onLogout }) {
                       <td className="px-4 py-3 text-blue-800 sticky left-0 bg-blue-50 z-10">
                         GRAND TOTAL
                       </td>
-                      {BUCKETS.map((b) => (
-                        <td key={`gt-hq-${b}`} className={`px-3 py-3 text-center text-blue-800 ${b === 'total' ? 'bg-blue-100/50' : ''}`}>
+                      {TA_BUCKETS.map((b, i) => (
+                        <td key={`gt-ta-${b}`} className={`px-2.5 py-3 text-center text-blue-800 ${i === 0 ? 'border-l border-blue-100' : ''} ${b === 'total' ? 'bg-blue-100/50' : ''}`}>
+                          {renderCell('TOTAL', 'TA', b === 'total' ? 'TOTAL' : b, grandTotal.TA?.[b] ?? 0)}
+                        </td>
+                      ))}
+                      {BUCKETS.map((b, i) => (
+                        <td key={`gt-hq-${b}`} className={`px-3 py-3 text-center text-blue-800 ${i === 0 ? 'border-l border-blue-100' : ''} ${b === 'total' ? 'bg-blue-100/50' : ''}`}>
                           {renderCell('TOTAL', 'HQ', b === 'total' ? 'TOTAL' : b, grandTotal.HQ[b])}
                         </td>
                       ))}
-                      {BUCKETS.map((b) => (
-                        <td key={`gt-os-${b}`} className={`px-3 py-3 text-center text-blue-800 ${b === 'total' ? 'bg-blue-100/50' : ''}`}>
+                      {BUCKETS.map((b, i) => (
+                        <td key={`gt-os-${b}`} className={`px-3 py-3 text-center text-blue-800 ${i === 0 ? 'border-l border-blue-100' : ''} ${b === 'total' ? 'bg-blue-100/50' : ''}`}>
                           {renderCell('TOTAL', 'OS', b === 'total' ? 'TOTAL' : b, grandTotal.OS[b])}
                         </td>
                       ))}

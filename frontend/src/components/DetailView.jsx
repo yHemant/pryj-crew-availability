@@ -1,9 +1,9 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
-import { getCrewDetails } from '../api';
+import { getCrewDetails, getTADetails } from '../api';
 
-/** Nice display names for table columns */
-const COLUMN_HEADERS = [
+/** Nice display names for Crew Availability table columns */
+const CREW_COLUMN_HEADERS = [
   { key: 'sno',              label: 'S.No.'            },
   { key: 'crew_id',          label: 'Crew ID'          },
   { key: 'crew_name',        label: 'Crew Name'        },
@@ -20,6 +20,35 @@ const COLUMN_HEADERS = [
   { key: 'from_sttn',        label: 'From Station'      },
   { key: 'to_sttn',          label: 'To Station'        },
   { key: 'hq',               label: 'HQ'               },
+];
+
+/** Nice display names for Booking On TA table columns */
+const TA_COLUMN_HEADERS = [
+  { key: 'sno',              label: 'S.No.'            },
+  { key: 'ta_no',            label: 'TA No'            },
+  { key: 'control_ta_no',    label: 'Control TA / COA ID' },
+  { key: 'load_id',          label: 'Load ID'          },
+  { key: 'creation_time',    label: 'Creation Time'    },
+  { key: 'ordering_time',    label: 'Ordering Time'    },
+  { key: 'diff_hrs',         label: 'Diff Hrs'         },
+  { key: 'from_sttn',        label: 'FROM'             },
+  { key: 'to_sttn',          label: 'TO'               },
+  { key: 'service_type',     label: 'Service Type'     },
+  { key: 'duty_type',        label: 'Duty Type'        },
+  { key: 'train_no',         label: 'Train No'         },
+  { key: 'train_start_date', label: 'Train Start Date' },
+  { key: 'loco_no',          label: 'Loco No'          },
+  { key: 'route_no',         label: 'Route No'         },
+  { key: 'crew_id',          label: 'Crew ID'          },
+  { key: 'crew_name',        label: 'Name'             },
+  { key: 'desig',            label: 'Desig'            },
+  { key: 'sign_on_time',     label: 'Sign On Time'     },
+  { key: 'coa_loco',         label: 'COA Loco'         },
+  { key: 'coa_dep_user',     label: 'COA Dep User'     },
+  { key: 'coa_dep_time',     label: 'COA Dep Time'     },
+  { key: 'coa_arr_user',     label: 'COA Arr User'     },
+  { key: 'coa_arr_time',     label: 'COA Arr Time'     },
+  { key: 'mobile_no',        label: 'Mobile No'        },
 ];
 
 function formatFortnightHrs(val) {
@@ -76,8 +105,11 @@ function formatCellValue(key, val) {
     return formatFortnightHrs(val);
   }
 
-  // Handle Date/Time fields: avail_time, called_time, ack_time, sign_on_time, last_signoff_time
-  if (['avail_time', 'called_time', 'ack_time', 'sign_on_time', 'last_signoff_time'].includes(key)) {
+  // Handle Date/Time fields
+  if ([
+    'avail_time', 'called_time', 'ack_time', 'sign_on_time', 'last_signoff_time',
+    'ordering_time', 'creation_time', 'coa_dep_time', 'coa_arr_time',
+  ].includes(key)) {
     const str = String(val).trim();
     if (str === '-' || str === '') return '—';
 
@@ -158,10 +190,15 @@ export default function DetailView() {
   const type    = searchParams.get('type')    || '';
   const bucket  = searchParams.get('bucket')  || '';
   const date    = searchParams.get('date')    || '';
+  const now     = searchParams.get('now')     || '';
+
+  const isTA = type.toUpperCase() === 'TA';
+  const activeColumns = isTA ? TA_COLUMN_HEADERS : CREW_COLUMN_HEADERS;
 
   const [data, setData] = useState([]);
   const [count, setCount] = useState(0);
   const [activeDate, setActiveDate] = useState(date);
+  const [activeNow, setActiveNow] = useState(now);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [filterText, setFilterText] = useState('');
@@ -171,16 +208,25 @@ export default function DetailView() {
       setLoading(true);
       setError('');
       try {
-        const res = await getCrewDetails(station, type, bucket, date);
-        setData(res.data.data || []);
-        setCount(res.data.count || 0);
-        if (res.data.date) {
-          setActiveDate(res.data.date);
+        if (isTA) {
+          const res = await getTADetails(station, bucket, now);
+          setData(res.data.data || []);
+          setCount(res.data.count || 0);
+          if (res.data.currentTime) {
+            setActiveNow(res.data.currentTime);
+          }
+        } else {
+          const res = await getCrewDetails(station, type, bucket, date);
+          setData(res.data.data || []);
+          setCount(res.data.count || 0);
+          if (res.data.date) {
+            setActiveDate(res.data.date);
+          }
         }
       } catch (err) {
-        console.error('Failed to fetch crew details:', err);
+        console.error('Failed to fetch details:', err);
         if (err.response?.status !== 401 && err.response?.status !== 403) {
-          setError(err.response?.data?.error || 'Failed to load crew details.');
+          setError(err.response?.data?.error || 'Failed to load details.');
         }
       } finally {
         setLoading(false);
@@ -193,7 +239,7 @@ export default function DetailView() {
       setLoading(false);
       setError('Missing required parameters (station, type, or bucket).');
     }
-  }, [station, type, bucket, date]);
+  }, [station, type, bucket, date, now, isTA]);
 
   // Client-side quick search/filter
   const filteredData = useMemo(() => {
@@ -231,20 +277,25 @@ export default function DetailView() {
 
             <div>
               <h1 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-                <span>Crew Availability Details</span>
+                <span>{isTA ? 'Trains Ordered Details (Booking On TA)' : 'Crew Availability Details'}</span>
                 {!loading && (
                   <span className="bg-blue-100 text-blue-800 text-xs font-semibold px-2.5 py-0.5 rounded-full border border-blue-200">
-                    {count} crew {count === 1 ? 'member' : 'members'}
+                    {count} {isTA ? (count === 1 ? 'train' : 'trains') : (count === 1 ? 'crew member' : 'crew members')}
                   </span>
                 )}
               </h1>
               <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 mt-0.5">
-                <span>Station: <strong className="text-gray-800">{displayStation}</strong></span>
+                <span>{isTA ? 'TO Station' : 'Station'}: <strong className="text-gray-800">{displayStation}</strong></span>
                 <span>•</span>
-                <span>Type: <strong className={type.toUpperCase() === 'HQ' ? 'text-emerald-700' : 'text-orange-700'}>{type.toUpperCase()}</strong></span>
+                <span>Type: <strong className={isTA ? 'text-indigo-700' : type.toUpperCase() === 'HQ' ? 'text-emerald-700' : 'text-orange-700'}>{isTA ? 'Booking On TA' : type.toUpperCase()}</strong></span>
                 <span>•</span>
-                <span>Bucket: <strong className="text-blue-700">{bucket}</strong></span>
-                {(activeDate || date) && (
+                <span>Bucket: <strong className="text-blue-700">{isTA && bucket !== 'TOTAL' ? `Within ${bucket} hr(s) ago` : bucket}</strong></span>
+                {isTA && activeNow ? (
+                  <>
+                    <span>•</span>
+                    <span>As of: <strong className="text-gray-800">{activeNow} IST</strong></span>
+                  </>
+                ) : (activeDate || date) && (
                   <>
                     <span>•</span>
                     <span>Date: <strong className="text-gray-800">{formatDateDisplay(activeDate || date)}</strong></span>
@@ -322,7 +373,7 @@ export default function DetailView() {
               <table className="w-full text-xs text-left whitespace-nowrap">
                 <thead>
                   <tr className="bg-gray-50 border-b border-gray-200">
-                    {COLUMN_HEADERS.map((col, idx) => (
+                    {activeColumns.map((col, idx) => (
                       <th
                         key={col.key}
                         className={`px-3 py-3 font-semibold text-gray-700 ${
@@ -337,10 +388,10 @@ export default function DetailView() {
                 <tbody className="divide-y divide-gray-100">
                   {filteredData.map((row, idx) => (
                     <tr
-                      key={row.crew_id || idx}
+                      key={row.id || row.ta_no || row.crew_id || idx}
                       className={`${idx % 2 === 0 ? 'bg-white' : 'bg-gray-50/50'} hover:bg-blue-50/40 transition-colors`}
                     >
-                      {COLUMN_HEADERS.map((col, colIdx) => {
+                      {activeColumns.map((col, colIdx) => {
                         const val = row[col.key];
 
                         if (col.key === 'status') {
@@ -351,7 +402,7 @@ export default function DetailView() {
                           );
                         }
 
-                        if (col.key === 'crew_id') {
+                        if (col.key === 'crew_id' || col.key === 'ta_no') {
                           return (
                             <td
                               key={col.key}
@@ -378,10 +429,10 @@ export default function DetailView() {
               {/* Status info bar */}
               <div className="px-4 py-3 bg-gray-50 border-t border-gray-200 flex items-center justify-between text-xs text-gray-500">
                 <span>
-                  Showing {filteredData.length} of {count} crew records
+                  Showing {filteredData.length} of {count} {isTA ? 'train records' : 'crew records'}
                 </span>
                 <span className="text-gray-400">
-                  All 16 columns displayed
+                  All {activeColumns.length} columns displayed
                 </span>
               </div>
             </div>

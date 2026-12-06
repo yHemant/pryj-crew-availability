@@ -224,5 +224,158 @@ router.post('/upload', authenticateToken, upload.single('file'), async (req, res
   }
 });
 
+// ── Booking On TA column mapping ──
+const TA_COLUMN_MAP = {
+  'S.No.': 'sno',
+  'TA NO': 'ta_no',
+  'CONTROLTA NO/COA ID': 'control_ta_no',
+  'LOAD ID': 'load_id',
+  'CREATIONTIME': 'creation_time',
+  'ORDERINGTIME': 'ordering_time',
+  'Diff Hrs(Ord. & Create)': 'diff_hrs',
+  'FROM': 'from_sttn',
+  'TO': 'to_sttn',
+  'SERVICETYPE': 'service_type',
+  'DUTYTYPE': 'duty_type',
+  'TRAIN NO': 'train_no',
+  'TRAINSTARTDATE': 'train_start_date',
+  'LOCO NO': 'loco_no',
+  'ROUTE NO': 'route_no',
+  'CREW ID': 'crew_id',
+  'NAME': 'crew_name',
+  'DESIG': 'desig',
+  'SIGN ON TIME': 'sign_on_time',
+  'COALOCO': 'coa_loco',
+  'COADEP.USER': 'coa_dep_user',
+  'COADEP. TIME': 'coa_dep_time',
+  'COAARR.USER': 'coa_arr_user',
+  'COAARR. TIME': 'coa_arr_time',
+  'MOBILE NO': 'mobile_no',
+};
+
+const TA_DB_COLUMNS = [
+  'sno', 'ta_no', 'control_ta_no', 'load_id', 'creation_time', 'ordering_time',
+  'diff_hrs', 'from_sttn', 'to_sttn', 'service_type', 'duty_type', 'train_no',
+  'train_start_date', 'loco_no', 'route_no', 'crew_id', 'crew_name', 'desig',
+  'sign_on_time', 'coa_loco', 'coa_dep_user', 'coa_dep_time', 'coa_arr_user',
+  'coa_arr_time', 'mobile_no',
+];
+
+/**
+ * Find the 0-based header row index in a sheet by looking for key column names.
+ */
+function findHeaderRowIndex(sheet, requiredHeaders, fallbackIndex) {
+  if (!sheet || !sheet['!ref']) return fallbackIndex;
+  const range = XLSX.utils.decode_range(sheet['!ref']);
+  const maxRow = Math.min(range.e.r, 20);
+  for (let r = range.s.r; r <= maxRow; r++) {
+    const rowValues = [];
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      const cell = sheet[XLSX.utils.encode_cell({ r, c })];
+      if (cell && cell.v != null) {
+        rowValues.push(String(cell.v).trim());
+      }
+    }
+    if (requiredHeaders.every((h) => rowValues.includes(h))) {
+      return r;
+    }
+  }
+  return fallbackIndex;
+}
+
+/**
+ * POST /api/upload-ta
+ * Protected route. Accepts a Booking On TA Excel file, truncates booking_on_ta, parses & inserts rows.
+ */
+router.post('/upload-ta', authenticateToken, upload.single('file'), async (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({ error: 'No file uploaded.' });
+  }
+
+  const filePath = req.file.path;
+
+  try {
+    const workbook = XLSX.readFile(filePath, { cellDates: false });
+    const sheetName = workbook.SheetNames[0];
+    const sheet = workbook.Sheets[sheetName];
+
+    // Headers typically start at Row 7 (index 6)
+    const headerRowIdx = findHeaderRowIndex(sheet, ['TA NO', 'ORDERINGTIME', 'TO'], 6);
+    const rawData = XLSX.utils.sheet_to_json(sheet, { range: headerRowIdx, defval: null });
+
+    if (!rawData || rawData.length === 0) {
+      return res.status(400).json({ error: 'No Booking On TA data found in the uploaded file.' });
+    }
+
+    // ── TRUNCATE existing Booking On TA data ──
+    await pool.query('TRUNCATE TABLE booking_on_ta');
+
+    const client = await pool.connect();
+    let insertedCount = 0;
+
+    try {
+      await client.query('BEGIN');
+
+      const insertSQL = `
+        INSERT INTO booking_on_ta
+          (${TA_DB_COLUMNS.join(', ')})
+        VALUES
+          (${TA_DB_COLUMNS.map((_, i) => `$${i + 1}`).join(', ')})
+      `;
+
+      for (const row of rawData) {
+        const vals = {};
+        for (const [excelCol, dbCol] of Object.entries(TA_COLUMN_MAP)) {
+          vals[dbCol] = row[excelCol] !== undefined ? row[excelCol] : null;
+        }
+
+        // Skip empty rows (must have ta_no or ordering_time or to_sttn)
+        if (!vals.ta_no && !vals.ordering_time && !vals.to_sttn) continue;
+
+        vals.ordering_time = excelSerialToTimestamp(vals.ordering_time);
+        vals.creation_time = excelSerialToTimestamp(vals.creation_time);
+        vals.sign_on_time = excelSerialToTimestamp(vals.sign_on_time);
+        vals.coa_dep_time = excelSerialToTimestamp(vals.coa_dep_time);
+        vals.coa_arr_time = excelSerialToTimestamp(vals.coa_arr_time);
+        vals.diff_hrs = vals.diff_hrs != null ? parseFortnightHours(vals.diff_hrs) : null;
+
+        if (typeof vals.train_start_date === 'number') {
+          const ts = excelSerialToTimestamp(vals.train_start_date);
+          vals.train_start_date = ts ? ts.split(' ')[0] : null;
+        }
+
+        const params = TA_DB_COLUMNS.map((col) => {
+          if (['ordering_time', 'creation_time', 'sign_on_time', 'coa_dep_time', 'coa_arr_time', 'diff_hrs'].includes(col)) {
+            return vals[col];
+          }
+          const str = safeString(vals[col]);
+          return str != null ? str.trim() : null;
+        });
+
+        await client.query(insertSQL, params);
+        insertedCount++;
+      }
+
+      await client.query('COMMIT');
+    } catch (txErr) {
+      await client.query('ROLLBACK');
+      throw txErr;
+    } finally {
+      client.release();
+    }
+
+    try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
+
+    return res.json({
+      message: 'Booking On TA file uploaded and processed successfully.',
+      rowsInserted: insertedCount,
+    });
+  } catch (error) {
+    try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
+    console.error('Upload TA processing error:', error);
+    return res.status(500).json({ error: 'Failed to process Booking On TA file: ' + error.message });
+  }
+});
+
 module.exports = router;
 

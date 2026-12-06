@@ -110,27 +110,57 @@ router.get('/summary', async (req, res) => {
 
     const { rows } = await pool.query(query, [targetDate]);
 
-    // Reshape into a station-keyed object for the frontend:
-    // { station: { HQ: { "0-4": n, ... , total: n }, OS: { ... } } }
-    const stationMap = {};
+    // 4. Current IST timestamp for dynamic Booking On TA hourly counts
+    const nowRes = await pool.query(`SELECT to_char(NOW() AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD HH24:MI:SS') AS now_ist`);
+    const nowIst = nowRes.rows[0].now_ist;
 
-    for (const row of rows) {
-      const station = row.station;
-      if (!stationMap[station]) {
-        stationMap[station] = {
-          station,
+    // 5. Booking On TA aggregation grouped by TO station for 1h..10h ago
+    const taQuery = `
+      SELECT
+        UPPER(TRIM(to_sttn)) AS station,
+        COUNT(DISTINCT COALESCE(NULLIF(TRIM(ta_no), ''), id::text)) FILTER (WHERE ordering_time > $1::timestamp - INTERVAL '1 hour'  AND ordering_time <= $1::timestamp) AS h1,
+        COUNT(DISTINCT COALESCE(NULLIF(TRIM(ta_no), ''), id::text)) FILTER (WHERE ordering_time > $1::timestamp - INTERVAL '2 hours' AND ordering_time <= $1::timestamp - INTERVAL '1 hour') AS h2,
+        COUNT(DISTINCT COALESCE(NULLIF(TRIM(ta_no), ''), id::text)) FILTER (WHERE ordering_time > $1::timestamp - INTERVAL '3 hours' AND ordering_time <= $1::timestamp - INTERVAL '2 hours') AS h3,
+        COUNT(DISTINCT COALESCE(NULLIF(TRIM(ta_no), ''), id::text)) FILTER (WHERE ordering_time > $1::timestamp - INTERVAL '4 hours' AND ordering_time <= $1::timestamp - INTERVAL '3 hours') AS h4,
+        COUNT(DISTINCT COALESCE(NULLIF(TRIM(ta_no), ''), id::text)) FILTER (WHERE ordering_time > $1::timestamp - INTERVAL '5 hours' AND ordering_time <= $1::timestamp - INTERVAL '4 hours') AS h5,
+        COUNT(DISTINCT COALESCE(NULLIF(TRIM(ta_no), ''), id::text)) FILTER (WHERE ordering_time > $1::timestamp - INTERVAL '6 hours' AND ordering_time <= $1::timestamp - INTERVAL '5 hours') AS h6,
+        COUNT(DISTINCT COALESCE(NULLIF(TRIM(ta_no), ''), id::text)) FILTER (WHERE ordering_time > $1::timestamp - INTERVAL '7 hours' AND ordering_time <= $1::timestamp - INTERVAL '6 hours') AS h7,
+        COUNT(DISTINCT COALESCE(NULLIF(TRIM(ta_no), ''), id::text)) FILTER (WHERE ordering_time > $1::timestamp - INTERVAL '8 hours' AND ordering_time <= $1::timestamp - INTERVAL '7 hours') AS h8,
+        COUNT(DISTINCT COALESCE(NULLIF(TRIM(ta_no), ''), id::text)) FILTER (WHERE ordering_time > $1::timestamp - INTERVAL '9 hours' AND ordering_time <= $1::timestamp - INTERVAL '8 hours') AS h9,
+        COUNT(DISTINCT COALESCE(NULLIF(TRIM(ta_no), ''), id::text)) FILTER (WHERE ordering_time > $1::timestamp - INTERVAL '10 hours' AND ordering_time <= $1::timestamp - INTERVAL '9 hours') AS h10
+      FROM booking_on_ta
+      WHERE to_sttn IS NOT NULL AND TRIM(to_sttn) != '' AND ordering_time IS NOT NULL
+      GROUP BY UPPER(TRIM(to_sttn))
+      ORDER BY station;
+    `;
+
+    const { rows: taRows } = await pool.query(taQuery, [nowIst]);
+
+    const emptyTA = () => ({ '1': 0, '2': 0, '3': 0, '4': 0, '5': 0, '6': 0, '7': 0, '8': 0, '9': 0, '10': 0, total: 0 });
+    const ensureStation = (map, sttn) => {
+      if (!map[sttn]) {
+        map[sttn] = {
+          station: sttn,
+          TA: emptyTA(),
           HQ: { '0-4': 0, '4-8': 0, '8-16': 0, '16-24': 0, total: 0 },
           OS: { '0-4': 0, '4-8': 0, '8-16': 0, '16-24': 0, total: 0 },
         };
       }
+      return map[sttn];
+    };
 
+    // Reshape into a station-keyed object for the frontend
+    const stationMap = {};
+
+    for (const row of rows) {
+      const entry = ensureStation(stationMap, row.station);
       const type = row.crew_type; // 'HQ' or 'OS'
       const b04  = parseInt(row.bucket_0_4, 10)  || 0;
       const b48  = parseInt(row.bucket_4_8, 10)  || 0;
       const b816 = parseInt(row.bucket_8_16, 10) || 0;
       const b1624= parseInt(row.bucket_16_24, 10)|| 0;
 
-      stationMap[station][type] = {
+      entry[type] = {
         '0-4':  b04,
         '4-8':  b48,
         '8-16': b816,
@@ -139,16 +169,32 @@ router.get('/summary', async (req, res) => {
       };
     }
 
-    const summary = Object.values(stationMap);
+    for (const row of taRows) {
+      const entry = ensureStation(stationMap, row.station);
+      let taTotal = 0;
+      for (let h = 1; h <= 10; h++) {
+        const val = parseInt(row[`h${h}`], 10) || 0;
+        entry.TA[String(h)] = val;
+        taTotal += val;
+      }
+      entry.TA.total = taTotal;
+    }
+
+    const summary = Object.values(stationMap).sort((a, b) => a.station.localeCompare(b.station));
 
     // Also compute a grand-total row
     const grandTotal = {
       station: 'TOTAL',
+      TA: emptyTA(),
       HQ: { '0-4': 0, '4-8': 0, '8-16': 0, '16-24': 0, total: 0 },
       OS: { '0-4': 0, '4-8': 0, '8-16': 0, '16-24': 0, total: 0 },
     };
 
     for (const s of summary) {
+      for (let h = 1; h <= 10; h++) {
+        grandTotal.TA[String(h)] += s.TA[String(h)];
+      }
+      grandTotal.TA.total += s.TA.total;
       for (const type of ['HQ', 'OS']) {
         for (const bucket of ['0-4', '4-8', '8-16', '16-24']) {
           grandTotal[type][bucket] += s[type][bucket];
@@ -159,6 +205,7 @@ router.get('/summary', async (req, res) => {
 
     return res.json({
       date: targetDate,
+      currentTime: nowIst,
       availableDates,
       summary,
       grandTotal,
