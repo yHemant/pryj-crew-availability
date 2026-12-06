@@ -224,11 +224,11 @@ export default function Dashboard({ onLogout }) {
               </div>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
+            <div className="overflow-auto max-h-[72vh] relative">
+              <table className="w-full text-sm border-separate border-spacing-0">
+                <thead className="sticky top-0 z-20 shadow-sm">
                   <tr className="bg-gray-50">
-                    <th rowSpan={2} className="px-4 py-3 text-left font-semibold text-gray-700 border-b-2 border-gray-200 sticky left-0 bg-gray-50 z-10 min-w-[110px]">
+                    <th rowSpan={2} className="px-4 py-3 text-left font-semibold text-gray-700 border-b-2 border-gray-200 sticky left-0 top-0 bg-gray-50 z-30 min-w-[110px]">
                       Station
                     </th>
                     <th colSpan={11} className="px-2 py-2 text-center font-semibold text-indigo-700 border-b border-l border-gray-200 bg-indigo-50">
@@ -268,7 +268,7 @@ export default function Dashboard({ onLogout }) {
                 </thead>
                 <tbody>
                   {summaryData.map((row, idx) => (
-                    <tr key={row.station} className={`${idx % 2 === 0 ? 'bg-white' : 'bg-gray-50/50'} hover:bg-blue-50/50 transition-colors`}>
+                    <tr key={row.station} className={`${idx % 2 === 0 ? 'bg-white' : 'bg-gray-50'} hover:bg-blue-50 transition-colors`}>
                       <td className="px-4 py-3 font-semibold text-gray-800 border-b border-gray-100 sticky left-0 bg-inherit z-10">
                         {row.station}
                       </td>
