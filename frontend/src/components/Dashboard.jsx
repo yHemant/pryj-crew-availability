@@ -235,10 +235,10 @@ export default function Dashboard({ onLogout }) {
                       Trains Ordered before hrs(Booking On TA)
                     </th>
                     <th colSpan={5} className="px-2 py-2 text-center font-semibold text-emerald-700 border-b border-l border-gray-200 bg-emerald-50">
-                      HQ (Headquarters)
+                      HQ Crew Available at HQ
                     </th>
                     <th colSpan={5} className="px-2 py-2 text-center font-semibold text-orange-700 border-b border-l border-gray-200 bg-orange-50">
-                      OS (Outstation)
+                      OS Crew Available at HQ
                     </th>
                   </tr>
                   <tr className="bg-gray-50">
